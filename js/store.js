@@ -993,6 +993,10 @@ export const store = {
       cashIn: f.rows.find((r) => r.method === f.cashName)?.cashIn || 0, cashOut: f.rows.find((r) => r.method === f.cashName)?.cashOut || 0,
       count: f.count, total: f.total, creditSales: f.creditSales, payouts: f.payouts, payoutTotal: f.payoutTotal, ...(silent ? { recalculatedAt: Date.now() } : who),
     };
+    // The closing keeps who closed it (byName / closedBy); `by` becomes whoever saved this change,
+    // which is what the database rules check for a change to a closing.
+    data.by = this.user?.email || rec.by || '';
+    data.closedBy = rec.closedBy || rec.by || '';
     const ops = [{ type: 'merge', col: 'dayclose', id: rec.id, data }];
     if (shift) ops.push({ type: 'merge', col: 'shifts', id: shift.id, data: { openingCash: opening, countedCash: counted, expectedCash: cash.expected, difference: money(counted - cash.expected), totalDiff, takenOut, leftInDrawer: left, closeNote: note } });
     return { ops, label: label || `Changed the closing of ${rec.day || rec.id}`, data };
