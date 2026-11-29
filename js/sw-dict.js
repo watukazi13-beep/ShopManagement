@@ -364,4 +364,10 @@ export const SW_PAIRS = [
   ['You are late', 'Umechelewa'], ['The shift opens at {}. It is now {} late.', 'Zamu hufunguliwa saa {}. Sasa umechelewa {}.'], ['Late {}', 'Amechelewa {}'], ['Closed early {}', 'Imefungwa mapema {}'],
   ['Shift opened {} late — opening time is {}', 'Zamu imefunguliwa ikiwa imechelewa {} — muda wa kufungua ni {}'], ['It is before {}', 'Bado ni kabla ya {}'], ['This shift will show “Closed early”.', 'Zamu hii itaonyesha “Imefungwa mapema”.'],
   ['{} min', 'dakika {}'], ['{} h {} min', 'saa {} dakika {}'], ['{} h', 'saa {}'], ['{} m from the shop', 'mita {} kutoka dukani'], ['Opened {}: {}', 'Imefunguliwa {}: {}'],
+  // ---------- Correcting a closing (4.24) ----------
+  ['Correct the closing · {}', 'Rekebisha ufungaji · {}'], ['Closed {} by ', 'Imefungwa {} na '],
+  ['. Sales and “should be” are worked out again from the sales and pay-outs recorded for that day — add a forgotten sale with that day\'s date first.', '. Mauzo na “inapaswa kuwa” hukokotolewa upya kutoka mauzo na malipo yaliyorekodiwa siku hiyo — ongeza kwanza mauzo yaliyosahaulika kwa tarehe ya siku hiyo.'],
+  ['Cash at the start (TSh)', 'Taslimu mwanzoni (TSh)'], ['Save the correction', 'Hifadhi marekebisho'],
+  ['Sales ', 'Mauzo '], ['Paid out ', 'Malipo '], ['Total difference ', 'Tofauti yote '], ['Closing corrected', 'Ufungaji umerekebishwa'], ['Could not save the correction', 'Imeshindikana kuhifadhi marekebisho'],
+  ['Corrected by ', 'Imerekebishwa na '], ['e.g. counted again — 100 was in the box', 'mf. imehesabiwa tena — 100 ilikuwa kwenye boksi'],
 ];

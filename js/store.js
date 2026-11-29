@@ -974,7 +974,9 @@ export const store = {
     const shift = this.data.shifts.find((s) => s.id === rec.shiftId || s.dayCloseId === rec.id) || null;
     const opening = changes.openingCash !== undefined && changes.openingCash !== '' ? money(changes.openingCash) : money(rec.openingCash);
     const f = shift ? this.shiftDayFigures({ ...shift, openingCash: opening }) : this.dayFigures(rec.day || rec.id, opening);
-    const old = Object.fromEntries((rec.rows || []).map((r) => [this.realMethod(r.method), r.counted]));
+    // What was counted, by way of paying (a translated duplicate row never hides a real count).
+    const old = {};
+    for (const r of rec.rows || []) { const k = this.realMethod(r.method); if (r.counted !== null && r.counted !== undefined) old[k] = r.counted; else if (!(k in old)) old[k] = null; }
     const rows = f.rows.map((r) => {
       const c = changes.counted && changes.counted[r.method] !== undefined ? changes.counted[r.method] : old[r.method];
       const has = c !== undefined && c !== '' && c !== null;
@@ -983,7 +985,10 @@ export const store = {
     const cash = rows.find((r) => r.method === f.cashName) || { counted: 0, expected: 0 };
     const takenOut = changes.takenOut !== undefined && changes.takenOut !== '' ? money(changes.takenOut) : money(rec.takenOut);
     const counted = cash.counted ?? 0;
-    const left = money(counted - takenOut);
+    // Not counted: keep what was said to be left (or what is given now).
+    const left = cash.counted === null || cash.counted === undefined
+      ? money(changes.leftInDrawer !== undefined && changes.leftInDrawer !== '' ? changes.leftInDrawer : rec.leftInDrawer)
+      : money(counted - takenOut);
     if (left < 0) throw new Error('More cash taken out than is in the drawer');
     const totalDiff = money(rows.reduce((t, r) => t + (r.difference || 0), 0));
     const note = changes.note !== undefined ? changes.note : rec.note || '';

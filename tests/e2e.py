@@ -1132,6 +1132,35 @@ with sync_playwright() as p:
     })""")
     check(r['cash'] == 1234 and r['left'] == 1034 and r['shiftLeft'] == 1034 and r['by'] and 'closing' in r['undo'], f"a closing can be corrected: counted 1,234, taken out 200 → left 1,034 ({r})")
 
+    # --- A translated duplicate row ("Taslimu", not counted) never wipes the real Cash count
+    r = pg.evaluate("""import('/js/store.js').then(async ({ store }) => {
+      const rec = store.data.dayclose.find((d) => d.shiftId);
+      const rows = [...rec.rows, { method: 'Taslimu', expected: -500, counted: null, difference: null, sales: 0, payments: 0, payouts: 500 }];
+      await store.backend.write([{ type: 'merge', col: 'dayclose', id: rec.id, data: { rows } }]);
+      await new Promise((r) => setTimeout(r, 300));
+      const before = rec.rows.find((x) => x.method === 'Cash').counted;
+      await store.recalcClosings((d) => d.id === rec.id);
+      await new Promise((r) => setTimeout(r, 300));
+      const after = store.data.dayclose.find((d) => d.id === rec.id);
+      return { before, after: after.rows.find((x) => x.method === 'Cash').counted, taslimu: after.rows.some((x) => x.method === 'Taslimu') };
+    })""")
+    check(r['after'] == r['before'] and not r['taslimu'], f"recalculating keeps the Cash count even with an old Taslimu row ({r})")
+
+    # --- Owners/managers correct a closing on screen
+    rec_id = pg.evaluate("import('/js/store.js').then(({ store }) => { const d = store.data.dayclose.find((x) => x.shiftId); import('/js/views/dayclose.js').then((m) => m.showDayClose(d)); return d.id; })")
+    pg.wait_for_timeout(400)
+    dlg().locator('[data-edit]').click(); pg.wait_for_timeout(500)
+    check('Correct the closing' in dlg().inner_text() and dlg().locator('[data-m="Cash"]').count() == 1, 'a closing has Edit; it opens the correction form')
+    dlg().locator('[data-m="Cash"]').fill('4800'); dlg().locator('[name=takenOut]').fill('800'); pg.wait_for_timeout(200)
+    check('4,000' in dlg().locator('[data-left]').inner_text(), 'left in the drawer updates while typing (4,800 − 800)')
+    pg.screenshot(path=OUT + 'closing-edit.png')
+    submit('Save the correction'); pg.wait_for_timeout(900)
+    rec = data(pg)['dayclose'][rec_id]
+    cash = [x for x in rec['rows'] if x['method'] == 'Cash'][0]
+    check(cash['counted'] == 4800 and rec['leftInDrawer'] == 4000 and rec.get('editedAt'), 'the correction is saved (counted 4,800, left 4,000)')
+    check('Corrected by' in dlg().inner_text(), 'the closing shows who corrected it')
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+
     # --- Shop location: shifts open and close only within 200 m of the shop
     pg.evaluate("""import('/js/store.js').then(({ store }) => { const sh = store.myOpenShift(); if (sh) store.closeShiftDay(sh, { counted: {} }); store.saveSettings({ geoOn: true, shopLat: -2.5318581, shopLng: 32.9479953, shopRadius: 200 }); })"""); pg.wait_for_timeout(300)
     pg.evaluate("void (window.__fakeGeo = () => Promise.resolve({ lat: -2.5228, lng: 32.9480, acc: 15 }))")  # about 1 km away

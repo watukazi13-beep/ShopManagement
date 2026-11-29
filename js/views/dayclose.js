@@ -111,13 +111,69 @@ export function openDayClose(day = dayKey()) {
 }
 
 /** A closed day: summary with print / WhatsApp. */
+/** Owners and managers correct a closing: counted money, opening cash, taken out, note. "Should be" and sales are worked out again. */
+export function openEditClosing(rec) {
+  if (!store.can('orders')) return;
+  const draft = () => store.editClosing(rec, {}, { silent: true }).data;
+  const d0 = draft();
+  const counted0 = Object.fromEntries(d0.rows.map((r) => [r.method, r.counted]));
+  modal({
+    title: `Correct the closing · ${fmtDate(rec.ts)}`,
+    wide: true,
+    body: `
+      <p class="muted small">Closed ${fmtTime(rec.closedAt)} by <b data-no-tr>${esc(rec.byName || rec.closedBy || rec.by || '')}</b>. Sales and “should be” are worked out again from the sales and pay-outs recorded for that day — add a forgotten sale with that day's date first.</p>
+      <div class="ce-sum" data-sum></div>
+      ${field('Cash at the start (TSh)', `<input name="openingCash" type="number" inputmode="numeric" min="0" step="1" value="${num(rec.openingCash)}">`)}
+      <table class="table ce-table"><thead><tr><th>Money</th><th class="r">Should be</th><th class="r">Counted</th><th class="r">Difference</th></tr></thead><tbody data-rows></tbody></table>
+      <div class="grid2">
+        ${field('Cash taken out (bank / owner)', `<input name="takenOut" type="number" inputmode="numeric" min="0" step="1" value="${num(rec.takenOut)}">`)}
+        <div class="field"><label>Left in the drawer</label><p class="ce-left" data-left></p></div>
+      </div>
+      ${field('Note', `<input name="note" value="${esc(rec.note || '')}" placeholder="e.g. counted again — 100 was in the box">`)}`,
+    actions: '<button class="btn ghost" value="cancel">Cancel</button><button class="btn primary">Save the correction</button>',
+    onMount: (dlg) => {
+      const form = dlg.querySelector('form') || dlg;
+      const val = (n) => form.querySelector(`[name="${n}"]`)?.value;
+      const counted = () => Object.fromEntries([...form.querySelectorAll('[data-m]')].map((i) => [i.dataset.m, i.value === '' ? null : num(i.value)]));
+      const paint = () => {
+        let d;
+        try { d = store.editClosing(rec, { openingCash: val('openingCash'), counted: counted(), takenOut: val('takenOut') }, { silent: true }).data; } catch (e) { form.querySelector('[data-left]').textContent = e.message; return; }
+        form.querySelector('[data-sum]').innerHTML = `<span>Sales <b>${fmt(d.total)}</b> (${d.count} receipt${d.count === 1 ? '' : 's'})</span><span>Paid out <b>${fmt(d.payoutTotal)}</b></span><span>Total difference <b class="${diffCls(d.totalDiff)}">${diffText(d.totalDiff)}</b></span>`;
+        d.rows.forEach((r) => {
+          const tr = form.querySelector(`tr[data-row="${CSS.escape(r.method)}"]`);
+          if (!tr) return;
+          tr.querySelector('[data-exp]').textContent = fmt(r.expected);
+          const dd = tr.querySelector('[data-diff]'); dd.textContent = diffText(r.difference); dd.className = `r ${diffCls(r.difference)}`;
+        });
+        form.querySelector('[data-left]').textContent = fmt(d.leftInDrawer);
+      };
+      form.querySelector('[data-rows]').innerHTML = d0.rows.filter((r) => r.expected || r.counted !== null || r.method === 'Cash' || r.sales).map((r) => `
+        <tr data-row="${esc(r.method)}"><td data-no-tr>${esc(r.method)}</td><td class="r" data-exp></td>
+          <td class="r"><input class="dc-count" data-m="${esc(r.method)}" type="number" inputmode="numeric" min="0" step="1" value="${counted0[r.method] ?? ''}" placeholder="—" aria-label="${esc(r.method)} counted"></td>
+          <td class="r" data-diff></td></tr>`).join('');
+      form.addEventListener('input', paint);
+      paint();
+    },
+    onSubmit: (v, { form }) => {
+      const c = Object.fromEntries([...form.querySelectorAll('[data-m]')].map((i) => [i.dataset.m, i.value === '' ? null : num(i.value)]));
+      store.saveClosingEdit(rec, { openingCash: v.openingCash, counted: c, takenOut: v.takenOut, note: v.note })
+        .then(() => {
+          toast('Closing corrected');
+          setTimeout(() => { const fresh = store.data.dayclose.find((x) => x.id === rec.id); if (fresh) showDayClose(fresh); }, 500);
+        })
+        .catch((e) => toast(e.message || 'Could not save the correction', { kind: 'err' }));
+    },
+  });
+}
+
 export function showDayClose(rec) {
   modal({
     title: `Shift and day closed · ${fmtDate(rec.ts)}`,
     wide: true,
     body: dayCloseHtml(rec, false),
-    actions: `<button type="button" class="btn ghost" data-wa>${icon('wa')}WhatsApp</button><button type="button" class="btn ghost" data-print>${icon('print')}Print / PDF</button><button class="btn primary">Done</button>`,
+    actions: `${store.can('orders') ? `<button type="button" class="btn ghost" data-edit>${icon('edit')}Edit</button>` : ''}<button type="button" class="btn ghost" data-wa>${icon('wa')}WhatsApp</button><button type="button" class="btn ghost" data-print>${icon('print')}Print / PDF</button><button class="btn primary">Done</button>`,
     onMount: (dlg, close) => {
+      dlg.querySelector('[data-edit]')?.addEventListener('click', () => { close(); setTimeout(() => openEditClosing(rec), 60); });
       dlg.querySelector('[data-print]').addEventListener('click', () => printHtml(`Day ${rec.day}`, dayCloseHtml(rec, true)));
       dlg.querySelector('[data-wa]').addEventListener('click', () => window.open(`https://wa.me/?text=${encodeURIComponent(dayCloseText(rec))}`, '_blank', 'noopener'));
     },
@@ -127,7 +183,7 @@ export function showDayClose(rec) {
 function dayCloseHtml(rec, forPrint) {
   const st = store.settings;
   return `
-    ${forPrint ? `<div class="head"><div><h1>${esc(st.shopName)}</h1><div class="muted">${esc(st.address || '')}</div></div><div style="text-align:right"><h1>End of day</h1><div>${fmtDate(rec.ts)}<br>Closed ${fmtTime(rec.closedAt)} by ${esc(rec.byName || rec.by)}${shiftOf(rec) ? `<br>Opened ${fmtTime(shiftOf(rec).ts)} · ${punctualText(shiftOf(rec))}` : ''}</div></div></div>` : `<p class="muted">Closed ${fmtTime(rec.closedAt)} by ${esc(rec.byName || rec.by)}</p>${shiftOf(rec) ? `<p class="dc-punct">Opened ${fmtTime(shiftOf(rec).ts)} ${punctualPills(shiftOf(rec))}${shiftOf(rec).openGeo ? ` <small class="muted">· ${shiftOf(rec).openGeo.d} m from the shop</small>` : ''}</p>` : ''}`}
+    ${forPrint ? `<div class="head"><div><h1>${esc(st.shopName)}</h1><div class="muted">${esc(st.address || '')}</div></div><div style="text-align:right"><h1>End of day</h1><div>${fmtDate(rec.ts)}<br>Closed ${fmtTime(rec.closedAt)} by ${esc(rec.byName || rec.by)}${shiftOf(rec) ? `<br>Opened ${fmtTime(shiftOf(rec).ts)} · ${punctualText(shiftOf(rec))}` : ''}</div></div></div>` : `<p class="muted">Closed ${fmtTime(rec.closedAt)} by ${esc(rec.byName || rec.by)}</p>${rec.editedAt ? `<p class="dc-edited">${icon('edit')}Corrected by <b data-no-tr>${esc(rec.editedByName || rec.editedBy || '')}</b>, ${fmtDate(rec.editedAt)} ${fmtTime(rec.editedAt)}</p>` : ''}${shiftOf(rec) ? `<p class="dc-punct">Opened ${fmtTime(shiftOf(rec).ts)} ${punctualPills(shiftOf(rec))}${shiftOf(rec).openGeo ? ` <small class="muted">· ${shiftOf(rec).openGeo.d} m from the shop</small>` : ''}</p>` : ''}`}
     <table class="${forPrint ? '' : 'table'}"><tbody>
       <tr><td>Sales (${rec.count} receipt${rec.count === 1 ? '' : 's'})</td><td class="r">${fmt(rec.total)}</td></tr>
       <tr><td>Of which on credit</td><td class="r">${fmt(rec.creditSales)}</td></tr>
