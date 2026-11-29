@@ -1115,7 +1115,7 @@ with sync_playwright() as p:
       const back = store.data.expenses.find((x) => x.id === e.id).paidFrom;
       const rec = store.data.dayclose.find((d) => d.shiftId);
       const before = rec.rows.find((x) => x.method === 'Cash').counted;
-      const k = store.recalcClosings();
+      const k = await store.recalcClosings();
       await new Promise((r) => setTimeout(r, 300));
       const after = store.data.dayclose.find((d) => d.id === rec.id);
       return { n, back, k, kept: after.rows.find((x) => x.method === 'Cash').counted === before, recalc: !!after.recalculatedAt };
@@ -1124,7 +1124,7 @@ with sync_playwright() as p:
     check(r['k'] >= 1 and r['kept'] and r['recalc'], f"all {r['k']} closings worked out again, keeping what was counted")
     r = pg.evaluate("""import('/js/store.js').then(async ({ store }) => {
       const rec = store.data.dayclose.find((d) => d.shiftId);
-      const d = store.saveClosingEdit(rec, { counted: { Cash: 1234 }, takenOut: 200, note: 'fixed by manager' });
+      const d = await store.saveClosingEdit(rec, { counted: { Cash: 1234 }, takenOut: 200, note: 'fixed by manager' });
       await new Promise((r) => setTimeout(r, 300));
       const sh = store.data.shifts.find((s) => s.id === rec.shiftId);
       const after = store.data.dayclose.find((x) => x.id === rec.id);

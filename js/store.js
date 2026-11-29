@@ -994,12 +994,15 @@ export const store = {
       count: f.count, total: f.total, creditSales: f.creditSales, payouts: f.payouts, payoutTotal: f.payoutTotal, ...(silent ? { recalculatedAt: Date.now() } : who),
     };
     // The closing keeps who closed it (byName / closedBy); `by` becomes whoever saved this change,
-    // which is what the database rules check for a change to a closing.
-    data.by = this.user?.email || rec.by || '';
-    data.closedBy = rec.closedBy || rec.by || '';
-    const ops = [{ type: 'merge', col: 'dayclose', id: rec.id, data }];
+    // because the database lets only the one in `by` change a closing. A closing someone else made is
+    // therefore saved again whole under the editor (see _saveClosings).
+    const me = this.user?.email || rec.by || '';
+    const { id: _id, ...plain } = rec;
+    const full = { ...plain, ...data, by: me, closedBy: rec.closedBy || rec.by || '' };
+    const ops = [{ type: 'set', col: 'dayclose', id: rec.id, data: full }];
     if (shift) ops.push({ type: 'merge', col: 'shifts', id: shift.id, data: { openingCash: opening, countedCash: counted, expectedCash: cash.expected, difference: money(counted - cash.expected), totalDiff, takenOut, leftInDrawer: left, closeNote: note } });
-    return { ops, label: label || `Changed the closing of ${rec.day || rec.id}`, data };
+    const recreate = (rec.by || '') !== me ? rec : null;
+    return { ops, label: label || `Changed the closing of ${rec.day || rec.id}`, data, recreate };
   },
   /** Pay-outs saved under a translated name ("Taslimu") go back to the shop's own way of paying ("Cash"). */
   fixTranslatedPayouts() {
@@ -1009,17 +1012,26 @@ export const store = {
     return ops.length;
   },
   /** Save one edited closing (undo in Change history). */
-  saveClosingEdit(rec, changes) {
+  async saveClosingEdit(rec, changes) {
     const r = this.editClosing(rec, changes);
-    this._commit(r.label, r.ops);
+    await this._saveClosings([r], r.label);
     return r.data;
   },
   /** Work out every closing again from the records (after a fix), keeping what was counted. One undo for all. */
-  recalcClosings(filter = () => true) {
+  async recalcClosings(filter = () => true) {
     const list = this.data.dayclose.filter(filter);
-    const ops = list.flatMap((rec) => this.editClosing(rec, {}, { silent: true }).ops);
-    if (ops.length) this._commit(`Recalculated ${list.length} closing${list.length === 1 ? '' : 's'}`, ops);
+    const rs = list.map((rec) => this.editClosing(rec, {}, { silent: true }));
+    if (rs.length) await this._saveClosings(rs, `Recalculated ${list.length} closing${list.length === 1 ? '' : 's'}`);
     return list.length;
+  },
+  /** Closings made by someone else are removed and saved again under the editor (the undo puts the old figures back under the editor too). */
+  async _saveClosings(rs, label) {
+    const me = this.user?.email || '';
+    const known = {};
+    const gone = rs.filter((r) => r.recreate);
+    for (const r of gone) known[`dayclose/${r.recreate.id}`] = { ...r.recreate, by: me, closedBy: r.recreate.closedBy || r.recreate.by || '' };
+    for (let i = 0; i < gone.length; i += 400) await this.backend.write(gone.slice(i, i + 400).map((r) => ({ type: 'delete', col: 'dayclose', id: r.recreate.id })));
+    return this._commit(label, rs.flatMap((r) => r.ops), { known });
   },
   dayFigures(day = dayKey(), openingCash = this.openingCashFor(day)) {
     return dayClose({
