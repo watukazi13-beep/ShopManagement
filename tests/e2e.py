@@ -1095,6 +1095,43 @@ with sync_playwright() as p:
     check('No PIN yet' in lk.inner_text() and 'Set PIN' in lk.inner_text() and lk.locator('.pin-pad').count() == 0, 'a seller with no PIN cannot get in: ask the owner')
     pg.evaluate("sessionStorage.setItem('app-unlocked', JSON.stringify({ u: 'this-device', at: Date.now() }))"); pg.reload(); pg.wait_for_timeout(1500)
 
+    # --- Kiswahili never changes what is saved: a pay-out "from Taslimu" is saved as Cash
+    pg.evaluate("localStorage.setItem('lang', 'sw')"); pg.reload(); pg.wait_for_timeout(1500)
+    pg.evaluate("import('/js/views/dayclose.js').then((m) => m.openPayout())"); pg.wait_for_timeout(400)
+    sel = dlg().locator('[name=paidFrom]')
+    check('Taslimu' in sel.inner_text() and sel.input_value() == 'Cash', 'in Kiswahili the pay-out shows “Taslimu” but its value stays Cash')
+    dlg().locator('[name=amount]').fill('700'); dlg().locator('button.primary').last.click(); pg.wait_for_timeout(500)
+    last = max(data(pg)['expenses'].values(), key=lambda e: e['ts'])
+    check(last['amount'] == 700 and last['paidFrom'] == 'Cash', f"the pay-out is saved from Cash (got {last['paidFrom']})")
+    pg.evaluate("localStorage.removeItem('lang')"); pg.reload(); pg.wait_for_timeout(1500)
+
+    # --- Old pay-outs saved as "Taslimu" are moved back to Cash; closings are worked out again
+    r = pg.evaluate("""import('/js/store.js').then(async ({ store }) => {
+      const e = Object.values(store.data.expenses).find((x) => x.payout);
+      await store.backend.write([{ type: 'merge', col: 'expenses', id: e.id, data: { paidFrom: 'Taslimu' } }]);
+      await new Promise((r) => setTimeout(r, 300));
+      const n = store.fixTranslatedPayouts();
+      await new Promise((r) => setTimeout(r, 300));
+      const back = store.data.expenses.find((x) => x.id === e.id).paidFrom;
+      const rec = store.data.dayclose.find((d) => d.shiftId);
+      const before = rec.rows.find((x) => x.method === 'Cash').counted;
+      const k = store.recalcClosings();
+      await new Promise((r) => setTimeout(r, 300));
+      const after = store.data.dayclose.find((d) => d.id === rec.id);
+      return { n, back, k, kept: after.rows.find((x) => x.method === 'Cash').counted === before, recalc: !!after.recalculatedAt };
+    })""")
+    check(r['n'] >= 1 and r['back'] == 'Cash', f"old Taslimu pay-outs moved back to Cash ({r['n']})")
+    check(r['k'] >= 1 and r['kept'] and r['recalc'], f"all {r['k']} closings worked out again, keeping what was counted")
+    r = pg.evaluate("""import('/js/store.js').then(async ({ store }) => {
+      const rec = store.data.dayclose.find((d) => d.shiftId);
+      const d = store.saveClosingEdit(rec, { counted: { Cash: 1234 }, takenOut: 200, note: 'fixed by manager' });
+      await new Promise((r) => setTimeout(r, 300));
+      const sh = store.data.shifts.find((s) => s.id === rec.shiftId);
+      const after = store.data.dayclose.find((x) => x.id === rec.id);
+      return { cash: after.rows.find((x) => x.method === 'Cash').counted, left: after.leftInDrawer, shiftLeft: sh.leftInDrawer, by: after.editedByName || '', undo: store.lastChange?.label || '' };
+    })""")
+    check(r['cash'] == 1234 and r['left'] == 1034 and r['shiftLeft'] == 1034 and r['by'] and 'closing' in r['undo'], f"a closing can be corrected: counted 1,234, taken out 200 → left 1,034 ({r})")
+
     # --- Shop location: shifts open and close only within 200 m of the shop
     pg.evaluate("""import('/js/store.js').then(({ store }) => { const sh = store.myOpenShift(); if (sh) store.closeShiftDay(sh, { counted: {} }); store.saveSettings({ geoOn: true, shopLat: -2.5318581, shopLng: 32.9479953, shopRadius: 200 }); })"""); pg.wait_for_timeout(300)
     pg.evaluate("void (window.__fakeGeo = () => Promise.resolve({ lat: -2.5228, lng: 32.9480, acc: 15 }))")  # about 1 km away

@@ -3,6 +3,10 @@ import {
   DAY, monthLabel, averageCost, cartTotals, dayKey, docNo, draftRfqs, monthKey, monthRange, addMonths, num, money, reorderPlan, onOrderQty,
   stockValue, profitAndLoss, daySummary, parseDiscount, taxIncluded, refundTotals, shiftExpected, weekKey, monthClosing, unitPrice, inPacks, lineAmount, normUnit, normName, dayClose, usesFor,
 } from './calc.js';
+import { SW_PAIRS } from './sw-dict.js';
+// English way-of-paying name → its Kiswahili words (to undo a translated value).
+const SW_NAMES = {};
+for (const [en, sw] of SW_PAIRS) { const k = en.toLowerCase(); if (!/[{}]/.test(en)) (SW_NAMES[k] ||= []).push(String(sw).toLowerCase()); }
 
 export const DEFAULT_SETTINGS = {
   shopName: 'My Shop',
@@ -856,6 +860,14 @@ export const store = {
   myLastClosedShift() {
     return this.data.shifts.filter((s) => s.closedAt && s.by === this.user?.email && (s.staffId || '') === (this.activeStaff?.id || '')).sort((a, b) => b.closedAt - a.closedAt)[0] || null;
   },
+  /** A way of paying as the shop names it (a translated word like "Taslimu" becomes "Cash"). */
+  realMethod(m) {
+    const list = this.settings.payMethods || ['Cash'];
+    if (list.includes(m)) return m;
+    const low = String(m || '').trim().toLowerCase();
+    const hit = list.find((x) => x.toLowerCase() === low) || list.find((x) => (SW_NAMES[x.toLowerCase()] || []).includes(low));
+    return hit || m;
+  },
   openShift(openingCash, extra = {}) {
     if (this.myOpenShift()) throw new Error('You already have an open shift');
     const ts = Date.now();
@@ -890,6 +902,7 @@ export const store = {
    * taken off what should be in the drawer when the day is closed.
    */
   payout({ amount, category = 'Other', note = '', paidFrom = 'Cash', ts = Date.now() }) {
+    paidFrom = this.realMethod(paidFrom);
     const amt = money(amount);
     if (!(amt > 0)) throw new Error('Enter the amount paid out');
     const id = this.backend.newId('expenses');
@@ -950,6 +963,59 @@ export const store = {
       { type: 'set', col: 'dayclose', id, data: rec },
     ]);
     return { ...rec, id, difference: money(cash.counted - cash.expected) };
+  },
+  /**
+   * Edit (or just recalculate) a closing after it was made — owners and managers.
+   * changes: { counted: { Cash: 4800 }, openingCash, takenOut, note } — anything left out keeps its saved value.
+   * The money "should be" figures and the sales total are always worked out again from the records.
+   */
+  editClosing(rec, changes = {}, { label = '', silent = false } = {}) {
+    if (!this.can('orders')) throw new Error('Only owners and managers can change a closing');
+    const shift = this.data.shifts.find((s) => s.id === rec.shiftId || s.dayCloseId === rec.id) || null;
+    const opening = changes.openingCash !== undefined && changes.openingCash !== '' ? money(changes.openingCash) : money(rec.openingCash);
+    const f = shift ? this.shiftDayFigures({ ...shift, openingCash: opening }) : this.dayFigures(rec.day || rec.id, opening);
+    const old = Object.fromEntries((rec.rows || []).map((r) => [this.realMethod(r.method), r.counted]));
+    const rows = f.rows.map((r) => {
+      const c = changes.counted && changes.counted[r.method] !== undefined ? changes.counted[r.method] : old[r.method];
+      const has = c !== undefined && c !== '' && c !== null;
+      return { ...r, counted: has ? money(c) : null, difference: has ? money(money(c) - r.expected) : null };
+    });
+    const cash = rows.find((r) => r.method === f.cashName) || { counted: 0, expected: 0 };
+    const takenOut = changes.takenOut !== undefined && changes.takenOut !== '' ? money(changes.takenOut) : money(rec.takenOut);
+    const counted = cash.counted ?? 0;
+    const left = money(counted - takenOut);
+    if (left < 0) throw new Error('More cash taken out than is in the drawer');
+    const totalDiff = money(rows.reduce((t, r) => t + (r.difference || 0), 0));
+    const note = changes.note !== undefined ? changes.note : rec.note || '';
+    const who = { editedAt: Date.now(), editedBy: this.user?.email || '', editedByName: this.whoName() };
+    const data = {
+      openingCash: opening, rows, totalDiff, takenOut, leftInDrawer: left, note,
+      cashIn: f.rows.find((r) => r.method === f.cashName)?.cashIn || 0, cashOut: f.rows.find((r) => r.method === f.cashName)?.cashOut || 0,
+      count: f.count, total: f.total, creditSales: f.creditSales, payouts: f.payouts, payoutTotal: f.payoutTotal, ...(silent ? { recalculatedAt: Date.now() } : who),
+    };
+    const ops = [{ type: 'merge', col: 'dayclose', id: rec.id, data }];
+    if (shift) ops.push({ type: 'merge', col: 'shifts', id: shift.id, data: { openingCash: opening, countedCash: counted, expectedCash: cash.expected, difference: money(counted - cash.expected), totalDiff, takenOut, leftInDrawer: left, closeNote: note } });
+    return { ops, label: label || `Changed the closing of ${rec.day || rec.id}`, data };
+  },
+  /** Pay-outs saved under a translated name ("Taslimu") go back to the shop's own way of paying ("Cash"). */
+  fixTranslatedPayouts() {
+    const ops = this.data.expenses.filter((e) => e.paidFrom && this.realMethod(e.paidFrom) !== e.paidFrom)
+      .map((e) => ({ type: 'merge', col: 'expenses', id: e.id, data: { paidFrom: this.realMethod(e.paidFrom) } }));
+    if (ops.length) this._commit(`Moved ${ops.length} pay-out${ops.length === 1 ? '' : 's'} back to the right way of paying`, ops);
+    return ops.length;
+  },
+  /** Save one edited closing (undo in Change history). */
+  saveClosingEdit(rec, changes) {
+    const r = this.editClosing(rec, changes);
+    this._commit(r.label, r.ops);
+    return r.data;
+  },
+  /** Work out every closing again from the records (after a fix), keeping what was counted. One undo for all. */
+  recalcClosings(filter = () => true) {
+    const list = this.data.dayclose.filter(filter);
+    const ops = list.flatMap((rec) => this.editClosing(rec, {}, { silent: true }).ops);
+    if (ops.length) this._commit(`Recalculated ${list.length} closing${list.length === 1 ? '' : 's'}`, ops);
+    return list.length;
   },
   dayFigures(day = dayKey(), openingCash = this.openingCashFor(day)) {
     return dayClose({

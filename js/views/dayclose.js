@@ -25,7 +25,7 @@ export function openPayout() {
       ${field('Amount (TSh)', '<input name="amount" type="number" inputmode="numeric" min="1" step="1" required autofocus>')}
       <div class="field"><span class="field-label">What for</span>
         <div class="chips wrap" id="po-cats">${cats.map((c, i) => `<label class="chip radio"><input type="radio" name="category" value="${esc(c)}" ${i === 0 ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div></div>
-      ${field('Paid from', `<select name="paidFrom">${methods.map((m) => `<option ${m === methods[0] ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>`)}
+      ${field('Paid from', `<select name="paidFrom">${methods.map((m) => `<option value="${esc(m)}" ${m === methods[0] ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>`)}
       ${field('Note (optional)', '<input name="note" placeholder="e.g. lunch for 2 staff, bodaboda to supplier">')}
       ${store.can('reports') ? field('Date', `<input name="date" type="date" value="${toInputDate(Date.now())}">`) : ''}`,
     actions: '<button class="btn ghost" value="cancel">Cancel</button><button class="btn primary">Save pay-out</button>',

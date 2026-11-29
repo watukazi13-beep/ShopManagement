@@ -165,9 +165,15 @@ export function tr(text) {
   return lead + out + tail;
 }
 
+// An <option> with no value sends its text: keep the English text as its value before translating,
+// so a form never saves the Kiswahili word (e.g. "Taslimu" instead of "Cash").
+function keepValue(t) {
+  const p = t.parentNode;
+  if (p && p.tagName === 'OPTION' && !p.hasAttribute('value')) p.setAttribute('value', p.textContent.trim());
+}
 function walk(root) {
   if (!root) return;
-  if (root.nodeType === 3) { const n = tr(root.nodeValue); if (n !== null && n !== root.nodeValue) root.nodeValue = n; return; }
+  if (root.nodeType === 3) { const n = tr(root.nodeValue); if (n !== null && n !== root.nodeValue) { keepValue(root); root.nodeValue = n; } return; }
   if (root.nodeType !== 1 || SKIP.has(root.tagName) || root.closest?.('[data-no-tr]')) return;
   for (const a of ATTRS) { const v = root.getAttribute?.(a); if (v) { const n = tr(v); if (n !== null && n !== v) root.setAttribute(a, n); } }
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
@@ -175,7 +181,7 @@ function walk(root) {
   });
   let n = w.nextNode();
   while (n) {
-    if (n.nodeType === 3) { if (!FIELDS.has(n.parentNode?.tagName)) { const x = tr(n.nodeValue); if (x !== null && x !== n.nodeValue) n.nodeValue = x; } }
+    if (n.nodeType === 3) { if (!FIELDS.has(n.parentNode?.tagName)) { const x = tr(n.nodeValue); if (x !== null && x !== n.nodeValue) { keepValue(n); n.nodeValue = x; } } }
     else for (const a of ATTRS) { const v = n.getAttribute(a); if (v) { const x = tr(v); if (x !== null && x !== v) n.setAttribute(a, x); } }
     n = w.nextNode();
   }

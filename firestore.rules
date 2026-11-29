@@ -133,7 +133,9 @@ service cloud.firestore {
       }
       match /dayclose/{id} {
         allow read: if isMember();
-        allow create, update: if isMember() && request.resource.data.by == myEmail();
+        allow create: if isMember() && request.resource.data.by == myEmail();
+        // The person who closed it, or an owner/manager correcting it afterwards.
+        allow update: if (isMember() && request.resource.data.by == myEmail()) || isBoss();
         allow delete: if canClear();
       }
 
